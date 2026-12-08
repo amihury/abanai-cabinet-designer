@@ -3,6 +3,7 @@ import pytest
 from cabinet import (DOOR, DRAWER, ROD, SHELF, Panel, banding_counts, banding_edges, banding_total_m,
                      build_panels, cut_list, default_col_widths, even_shelves, nest, nest_panels, price,
                      sheet_usage)
+from cabinet import baseline_panels, changed_panels
 from view3d import figure, sheets_figure
 
 W, H, D, T, B = 1000, 2000, 600, 18, 8
@@ -197,3 +198,73 @@ def test_app_sheets_tab_and_m2_mode():
     assert not at.exception and "פריסת לוחות" in [t.label for t in at.tabs]
     at.radio[0].set_value('מ"ר').run()
     assert not at.exception
+
+
+ITEMS = [{"col": 1, "type": ROD, "z": 1700, "height": 0}, {"col": 2, "type": SHELF, "z": 500, "height": 0},
+         {"col": 2, "type": DRAWER, "z": T, "height": 200}]
+
+
+def _diff(w0, h0, w1, h1, items=ITEMS, items0=None, n=2):
+    cw0, cw1 = default_col_widths(w0, T, n), default_col_widths(w1, T, n)
+    old = build_panels(w0, h0, D, T, B, cw0, items0 or items)
+    new = build_panels(w1, h1, D, T, B, cw1, items)
+    base = baseline_panels(w1, h1, D, T, B, cw1, items0 or items)
+    return {p.name for p in changed_panels(new, old, base)}, new, old, base
+
+
+def test_width_change_keeps_sides_divider_drawer_sides():
+    names, *_ = _diff(1000, 2000, 1200, 2000)
+    assert not names & {"דופן", "מחיצה", "צד מגירה"}
+    assert {"תקרה", "מדף", "חזית מגירה"} <= names
+
+
+def test_height_change_keeps_top_bottom_items():
+    names, *_ = _diff(1000, 2000, 1000, 2200)
+    assert not names & {"תקרה", "תחתית", "מדף", "מוט תלייה", "חזית מגירה", "צד מגירה"}
+    assert {"דופן", "גב", "מחיצה"} <= names
+
+
+def test_moved_shelf_only_changed():
+    new_items = [dict(i, z=600) if i["type"] == SHELF else i for i in ITEMS]
+    names, *_ = _diff(1000, 2000, 1000, 2000, items=new_items, items0=ITEMS)
+    assert names == {"מדף"}
+    old = build_panels(W, H, D, T, B, default_col_widths(W, T, 2), ITEMS)
+    new = build_panels(W, H, D, T, B, default_col_widths(W, T, 2), new_items)
+    base = baseline_panels(W, H, D, T, B, default_col_widths(W, T, 2), ITEMS)
+    assert len(changed_panels(new, old, base)) == 1
+
+
+def test_no_change_empty():
+    assert _diff(1000, 2000, 1000, 2000)[0] == set()
+    _, new, old, base = _diff(1000, 2000, 1000, 2000)
+    assert changed_panels(new, old, base) == set()
+
+
+def test_duplicate_signatures_prefer_identical():
+    cw = default_col_widths(W, T, 1)
+    mk = lambda *zs: [{"col": 1, "type": SHELF, "z": z, "height": 0} for z in zs]
+    old = build_panels(W, H, D, T, B, cw, mk(500, 900))
+    new = build_panels(W, H, D, T, B, cw, mk(500, 1200))
+    base = baseline_panels(W, H, D, T, B, cw, mk(500, 900))
+    ch = changed_panels(new, old, base)
+    assert {p.z for p in ch} == {1200}
+
+
+def test_baseline_skips_items_that_do_not_fit():
+    cw = default_col_widths(W, T, 2)
+    items = [{"col": 1, "type": SHELF, "z": 1900, "height": 0}, {"col": 3, "type": SHELF, "z": 500, "height": 0},
+             {"col": 2, "type": SHELF, "z": 500, "height": 0}]
+    base = baseline_panels(W, 1500, D, T, B, cw, items)
+    assert [p for p in base if p.kind == "shelf"] == [p for p in build_panels(W, 1500, D, T, B, cw, items[2:]) if p.kind == "shelf"]
+    assert len([p for p in base if p.kind == "shelf"]) == 1
+
+
+def test_app_height_change_after_approve_partial_red():
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file("app.py", default_timeout=30).run()
+    next(n for n in at.number_input if n.label == "רוחב").set_value(1200).run()
+    next(b for b in at.button if b.label == "אשר שינויים").click().run()
+    next(n for n in at.number_input if n.label == "גובה").set_value(2200).run()
+    assert not at.exception and [b for b in at.button if b.label == "אשר שינויים"]
+    n = int(at.warning[0].value.split()[0])
+    assert 0 < n < len(at.session_state["approved"]["panels"])

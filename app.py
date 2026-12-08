@@ -4,6 +4,7 @@ import streamlit as st
 
 from cabinet import (DRAWER, ITEM_TYPES, KERF, ROD, SHEET_H, SHEET_W, SHELF, TRIM, build_panels, cut_list,
                      default_col_widths, even_shelves, nest_panels, price, sheet_usage)
+from cabinet import baseline_panels, changed_panels
 from view3d import figure, sheets_figure
 
 st.set_page_config(page_title="תכנון ארון", layout="wide")
@@ -83,8 +84,10 @@ except ValueError as e:
     st.stop()
 
 if "approved" not in st.session_state:
-    st.session_state["approved"] = set(panels)
-changed = set(panels) - st.session_state["approved"]
+    st.session_state["approved"] = {"panels": list(panels), "items": list(items)}
+ap = st.session_state["approved"]
+baseline = baseline_panels(W, H, D, t, back_t, cols_df["רוחב"].tolist(), ap["items"])
+changed = changed_panels(panels, ap["panels"], baseline)
 
 with right:
     tab3d, tabcut, tabsheets = st.tabs(["תלת־ממד", "רשימת חיתוך ומחיר", "פריסת לוחות"])
@@ -93,7 +96,7 @@ with right:
         if changed:
             st.warning(f"{len(changed)} חלקים השתנו וממתינים לאישור (מסומנים באדום)")
             if st.button("אשר שינויים"):
-                st.session_state["approved"] = set(panels)
+                st.session_state["approved"] = {"panels": list(panels), "items": list(items)}
                 st.rerun()
         st.plotly_chart(figure(panels, show_doors, changed), use_container_width=True)
     with tabcut:

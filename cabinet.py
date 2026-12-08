@@ -2,6 +2,7 @@
 
 Axes (mm): x = width (left->right), y = depth (front=0 -> back), z = height (floor=0).
 """
+from collections import Counter
 from dataclasses import dataclass
 import math
 
@@ -119,6 +120,18 @@ def build_panels(width, height, depth, t, back_t, col_widths, items):
     return panels
 
 
+def baseline_panels(width, height, depth, t, back_t, col_widths, items):
+    """Panels of previously-approved items rebuilt in the current geometry; items that no longer fit are skipped."""
+    fit = []
+    for item in items:
+        try:
+            _validate(item, len(col_widths), height, t)
+            fit.append(item)
+        except ValueError:
+            pass
+    return build_panels(width, height, depth, t, back_t, col_widths, fit)
+
+
 def _dims(p):
     return sorted((round(p.w, 1), round(p.d, 1), round(p.h, 1)), reverse=True)
 
@@ -159,6 +172,19 @@ def banding_counts(p):
         elif abs(e - length) <= 0.5:
             n_short += 1
     return n_long, n_short
+
+
+def changed_panels(panels, approved, baseline):
+    """Panels that are new cut pieces vs `approved`, or that moved relative to `baseline`."""
+    sig = lambda p: (p.name, p.material, *_dims(p))
+    left, approved_set = Counter(sig(p) for p in approved), set(approved)
+    cut_changed = set()
+    for p in sorted(panels, key=lambda p: p not in approved_set):
+        if left[sig(p)] <= 0:
+            cut_changed.add(p)
+        else:
+            left[sig(p)] -= 1
+    return cut_changed | (set(panels) - set(baseline))
 
 
 def cut_list(panels):
