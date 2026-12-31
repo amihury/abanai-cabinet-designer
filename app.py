@@ -90,6 +90,9 @@ if old_dims != (H, t):
         new_df.loc[idx, [Z, HEIGHT]] = [it["z"], it["height"] if it["height"] else None]
     st.session_state["items"] = new_df
     st.session_state["dims"] = (H, t)
+    if "approved" in st.session_state:  # keep the baseline in step, so auto-moved items are not "moved by the user"
+        ap = st.session_state["approved"]
+        st.session_state["approved"] = {**ap, "items": rescale_items(ap["items"], old_dims[0], H, old_dims[1], t)}
     del st.session_state["items_editor"]
     st.rerun()
 

@@ -365,5 +365,27 @@ def test_app_height_change_after_approve_partial_red():
     next(b for b in at.button if b.label == "אשר שינויים").click().run()
     next(n for n in at.number_input if n.label == "גובה").set_value(2200).run()
     assert not at.exception and [b for b in at.button if b.label == "אשר שינויים"]
-    n = int(at.warning[0].value.split()[0])
+    n = _pending(at)
     assert 0 < n < len(at.session_state["approved"]["panels"])
+
+
+def _pending(at):
+    return int(next(w.value for w in at.warning if "ממתינים לאישור" in w.value).split()[0])
+
+
+def test_height_change_with_rescaled_baseline_keeps_shelves_and_rod():
+    cw = default_col_widths(W, T, 2)
+    items = [it(1, ROD, 1700), it(2, SHELF, 500), it(2, SHELF, 1200), it(2, DRAWER, T, 200)]
+    new_items = rescale_items(items, 2000, 2400, T, T)
+    approved = build_panels(W, 2000, D, T, B, cw, items)
+    current = build_panels(W, 2400, D, T, B, cw, new_items)
+    base = baseline_panels(W, 2400, D, T, B, cw, rescale_items(items, 2000, 2400, T, T))
+    names = {p.name for p in changed_panels(current, approved, base)}
+    assert not names & {"מדף", "מוט תלייה"} and "דופן" in names
+
+
+def test_app_height_change_does_not_redden_shelves():
+    at = _at().run()
+    next(n for n in at.number_input if n.label == "גובה").set_value(2400).run()
+    assert not at.exception
+    assert _pending(at) == 4  # 2 sides, back, divider; no shelves or rod
