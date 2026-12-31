@@ -46,3 +46,25 @@ def figure(panels, show_doors=True, changed=frozenset()):
         margin=dict(l=0, r=0, t=0, b=0), height=650,
     )
     return fig
+
+
+def sheets_figure(sheets, sheet_w, sheet_h, gap=100):
+    """2D layout of cut parts on sheets, stacked vertically with a gap."""
+    fig = go.Figure()
+    for n, sheet in enumerate(sheets):
+        oy = n * (sheet_h + gap)  # vertical offset of this sheet
+        fig.add_trace(go.Scatter(x=[0, sheet_w, sheet_w, 0, 0], y=[oy, oy, oy + sheet_h, oy + sheet_h, oy],
+                                 mode="lines", line=dict(color="#888888"), hoverinfo="skip", showlegend=False))
+        for p in sheet:
+            x0, y0 = p.x, oy + p.y
+            text = f"{p.label}<br>{p.w:.0f}×{p.h:.0f}"
+            fig.add_trace(go.Scatter(
+                x=[x0, x0 + p.w, x0 + p.w, x0, x0], y=[y0, y0, y0 + p.h, y0 + p.h, y0], mode="lines",
+                fill="toself", fillcolor="rgba(200,162,122,0.6)", line=dict(color="#5a4632", width=1),
+                text=text, hoverinfo="text", showlegend=False))
+            fig.add_annotation(x=x0 + p.w / 2, y=y0 + p.h / 2, text=text, showarrow=False,
+                               font=dict(size=9))
+    fig.update_xaxes(visible=False)
+    fig.update_yaxes(visible=False, scaleanchor="x", autorange="reversed")
+    fig.update_layout(margin=dict(l=0, r=0, t=0, b=0), height=max(300, 250 * max(len(sheets), 1)))
+    return fig

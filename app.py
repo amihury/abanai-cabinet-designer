@@ -2,9 +2,10 @@
 import pandas as pd
 import streamlit as st
 
-from cabinet import (DRAWER, ITEM_TYPES, ROD, SHELF, build_panels, cut_list, default_col_widths,
-                     even_shelves, find_overlaps, price, rescale_items)
-from view3d import figure
+from cabinet import (DRAWER, ITEM_TYPES, KERF, ROD, SHEET_H, SHEET_W, SHELF, TRIM, build_panels, cut_list,
+                     default_col_widths, even_shelves, find_overlaps, nest_panels, price, rescale_items,
+                     sheet_usage)
+from view3d import figure, sheets_figure
 
 st.set_page_config(page_title="תכנון ארון", layout="wide")
 st.markdown("<style>.stApp, [data-testid='stSidebar'] {direction: rtl; text-align: right;}</style>",
@@ -26,6 +27,16 @@ with st.sidebar:
     p_back = st.number_input("גב למ\"ר", 0.0, value=40.0)
     p_rail = st.number_input("זוג מסילות למגירה", 0.0, value=60.0)
     p_hinge = st.number_input("צירים לדלת", 0.0, value=30.0)
+    st.header("לוחות וקנטים")
+    sheet_l = st.number_input("אורך לוח (מ\"מ)", 500, 6000, SHEET_W, 10)
+    sheet_w = st.number_input("רוחב לוח (מ\"מ)", 300, 3000, SHEET_H, 10)
+    kerf = st.number_input("רוחב להב (מ\"מ)", 0, 20, KERF)
+    trim = st.number_input("שוליים לגיזום (מ\"מ)", 0, 50, TRIM)
+    allow_rotate = st.toggle("מותר לסובב חלקים (בלי כיוון סיבים)", True)
+    p_band = st.number_input("קנט למטר (₪)", 0.0, value=3.0)
+    p_sheet = st.number_input("מחיר לוח שלם (₪)", 0.0, value=350.0)
+    p_sheet_back = st.number_input("מחיר לוח גב שלם (₪)", 0.0, value=120.0)
+    by_sheets = st.radio("חישוב חומר לפי", ["לוחות שלמים", "מ\"ר"]) == "לוחות שלמים"
 
 if "items" not in st.session_state:
     st.session_state["items"] = pd.DataFrame(
@@ -96,7 +107,7 @@ changed = set(panels) - st.session_state["approved"]
 with right:
     for msg in find_overlaps(items, t):
         st.warning(msg)
-    tab3d, tabcut = st.tabs(["תלת־ממד", "רשימת חיתוך ומחיר"])
+    tab3d, tabcut, tabsheets = st.tabs(["תלת־ממד", "רשימת חיתוך ומחיר", "פריסת לוחות"])
     with tab3d:
         show_doors = st.toggle("הצג דלתות וחזיתות", True)
         if changed:
@@ -110,9 +121,32 @@ with right:
         st.dataframe(cl, use_container_width=True, hide_index=True)
         st.download_button("הורד CSV", cl.to_csv(index=False).encode("utf-8-sig"),
                            "cut_list.csv", "text/csv")
-        pr = price(panels, p_board, p_back, p_rail, p_hinge)
-        m1, m2, m3 = st.columns(3)
+        nk = dict(sheet_w=sheet_l, sheet_h=sheet_w, kerf=kerf, trim=trim, allow_rotate=allow_rotate)
+        try:
+            board_sheets, back_sheets = nest_panels(panels, "board", **nk), nest_panels(panels, "back", **nk)
+        except ValueError as e:
+            st.error(str(e))
+            board_sheets = back_sheets = None
+        use_sheets = by_sheets and board_sheets is not None
+        pr = price(panels, p_board, p_back, p_rail, p_hinge, banding_per_m=p_band,
+                   sheets={"board": len(board_sheets), "back": len(back_sheets)} if use_sheets else None,
+                   sheet_price_board=p_sheet, sheet_price_back=p_sheet_back)
+        m1, m2, m3, m4 = st.columns(4)
         m1.metric("חומר", f"₪{pr['material']:,.0f}", f"{pr['board_m2']:.2f} מ\"ר לוח, {pr['back_m2']:.2f} מ\"ר גב",
                   delta_color="off")
-        m2.metric("פרזול", f"₪{pr['hardware']:,.0f}")
-        m3.metric("סה\"כ", f"₪{pr['total']:,.0f}")
+        m2.metric("קנטים", f"₪{pr['banding']:,.0f}", f"{pr['banding_m']:.1f} מטר", delta_color="off")
+        m3.metric("פרזול", f"₪{pr['hardware']:,.0f}")
+        m4.metric("סה\"כ", f"₪{pr['total']:,.0f}")
+        if board_sheets is not None:
+            st.write(f"לוחות: {len(board_sheets)} לוחות {t} מ\"מ "
+                     f"(ניצול {sheet_usage(board_sheets, sheet_l, sheet_w):.0%}), {len(back_sheets)} לוחות גב")
+        st.caption(f"הנחות: לוח {sheet_l}×{sheet_w}, להב {kerf} מ\"מ, שוליים {trim} מ\"מ. "
+                   "קנט בחזית גוף ומדפים, 4 צדדים בדלתות וחזיתות, עליון בתיבות מגירה.")
+    with tabsheets:
+        if board_sheets is None:
+            st.info("לא ניתן לחשב פריסה")
+        else:
+            st.subheader(f"לוחות {t} מ\"מ")
+            st.plotly_chart(sheets_figure(board_sheets, sheet_l, sheet_w), use_container_width=True)
+            st.subheader("לוחות גב")
+            st.plotly_chart(sheets_figure(back_sheets, sheet_l, sheet_w), use_container_width=True)
