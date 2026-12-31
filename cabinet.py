@@ -81,6 +81,61 @@ def _drawer(cx, cw, z, h, D, t, back_t):
     ]
 
 
+def _top(item, t):
+    """Top (z extent end) of an item."""
+    typ, z = item["type"], item["z"]
+    return z + (t if typ == SHELF else ROD_SIZE if typ == ROD else item["height"])
+
+
+_FRONT = {DOOR, DRAWER}
+_INNER = {SHELF, ROD, DRAWER}
+_EPS = 0.01
+
+
+def find_overlaps(items, t):
+    """Hebrew warnings for items in the same column that collide in the same layer."""
+    items = list(items)
+    valid = [(i, it) for i, it in enumerate(items, 1) if it["type"] in ITEM_TYPES]
+    out = []
+    for a, (i, ia) in enumerate(valid):
+        for j, ib in valid[a + 1:]:
+            ta, tb = ia["type"], ib["type"]
+            if ia["col"] != ib["col"]:
+                continue
+            if not ((ta in _FRONT and tb in _FRONT) or (ta in _INNER and tb in _INNER)):
+                continue
+            za, zb, topa, topb = ia["z"], ib["z"], _top(ia, t), _top(ib, t)
+            if za < topb - _EPS and zb < topa - _EPS:
+                out.append(f"התנגשות בעמודה {ia['col']}: {ta} (שורה {i}, {za:.0f}–{topa:.0f} מ\"מ) "
+                           f"חופף ל{tb} (שורה {j}, {zb:.0f}–{topb:.0f} מ\"מ)")
+    return out
+
+
+def rescale_items(items, old_H, new_H, old_t, new_t):
+    """New list of items adapted to a changed cabinet height / board thickness."""
+    old_in, new_in = old_H - old_t, new_H - new_t
+    out = []
+    for item in items:
+        it = dict(item)
+        typ = it.get("type")
+        if typ not in ITEM_TYPES:
+            out.append(it)
+            continue
+        z, h = it["z"], it.get("height")
+        if typ in (SHELF, ROD):
+            z2 = z * new_in / old_in
+        else:
+            z2 = new_t if abs(z - old_t) <= _EPS else z
+            if h and abs(z + h - old_in) <= _EPS and new_in - z2 > 0:
+                it["height"] = round(new_in - z2, 1)
+        extent = _top({**it, "z": 0}, new_t)
+        if extent <= new_in - new_t:
+            z2 = max(new_t, min(z2, new_in - extent))
+        it["z"] = round(z2, 1)
+        out.append(it)
+    return out
+
+
 def _validate(item, n_cols, H, t):
     col, typ, z, h = item["col"], item["type"], item["z"], item["height"]
     if typ not in ITEM_TYPES:
@@ -89,7 +144,7 @@ def _validate(item, n_cols, H, t):
         raise ValueError(f"{typ}: עמודה {col} לא קיימת (יש {n_cols})")
     if typ in (DRAWER, DOOR) and not (h and h > 0):
         raise ValueError(f"{typ} בעמודה {col}: חסר גובה")
-    top = z + (t if typ == SHELF else ROD_SIZE if typ == ROD else h)
+    top = _top(item, t)
     if not (z >= t and top <= H - t):
         raise ValueError(f"{typ} בעמודה {col}: גובה {z} חורג מגבולות הארון")
 

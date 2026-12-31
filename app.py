@@ -3,7 +3,8 @@ import pandas as pd
 import streamlit as st
 
 from cabinet import (DRAWER, ITEM_TYPES, KERF, ROD, SHEET_H, SHEET_W, SHELF, TRIM, build_panels, cut_list,
-                     default_col_widths, even_shelves, nest_panels, price, sheet_usage)
+                     default_col_widths, even_shelves, find_overlaps, nest_panels, price, rescale_items,
+                     sheet_usage)
 from cabinet import baseline_panels, changed_panels
 from view3d import figure, sheets_figure
 
@@ -74,8 +75,25 @@ with left:
         del st.session_state["items_editor"]  # drop stale editor deltas so the new rows show
         st.rerun()
 
-items = [{"col": int(r[COL]), "type": r[TYPE], "z": float(r[Z]), "height": float(r[HEIGHT]) if pd.notna(r[HEIGHT]) else 0.0}
-         for _, r in items_df.dropna(subset=[COL, TYPE, Z]).iterrows()]
+def df_to_items(df):
+    return [{"col": int(r[COL]), "type": r[TYPE], "z": float(r[Z]),
+             "height": float(r[HEIGHT]) if pd.notna(r[HEIGHT]) else 0.0}
+            for _, r in df.dropna(subset=[COL, TYPE, Z]).iterrows()]
+
+
+old_dims = st.session_state.setdefault("dims", (H, t))
+if old_dims != (H, t):
+    valid = items_df.dropna(subset=[COL, TYPE, Z])
+    scaled = rescale_items(df_to_items(valid), old_dims[0], H, old_dims[1], t)
+    new_df = items_df.copy()
+    for idx, it in zip(valid.index, scaled):
+        new_df.loc[idx, [Z, HEIGHT]] = [it["z"], it["height"] if it["height"] else None]
+    st.session_state["items"] = new_df
+    st.session_state["dims"] = (H, t)
+    del st.session_state["items_editor"]
+    st.rerun()
+
+items = df_to_items(items_df)
 
 try:
     panels = build_panels(W, H, D, t, back_t, cols_df["רוחב"].tolist(), items)
@@ -90,6 +108,8 @@ baseline = baseline_panels(W, H, D, t, back_t, cols_df["רוחב"].tolist(), ap[
 changed = changed_panels(panels, ap["panels"], baseline)
 
 with right:
+    for msg in find_overlaps(items, t):
+        st.warning(msg)
     tab3d, tabcut, tabsheets = st.tabs(["תלת־ממד", "רשימת חיתוך ומחיר", "פריסת לוחות"])
     with tab3d:
         show_doors = st.toggle("הצג דלתות וחזיתות", True)

@@ -99,6 +99,105 @@ def test_app_change_needs_approval():
     assert not at.exception and not [b for b in at.button if b.label == "אשר שינויים"]
 
 
+# ---- overlaps / rescale / app ----
+from pathlib import Path
+
+from cabinet import find_overlaps, rescale_items
+
+
+def it(col, typ, z, h=None):
+    return {"col": col, "type": typ, "z": z, "height": h}
+
+
+def test_overlap_drawer_shelf():
+    msgs = find_overlaps([it(1, DRAWER, 100, 200), it(1, SHELF, 250)], T)
+    assert len(msgs) == 1
+
+
+def test_overlap_message_has_col_and_rows():
+    msg = find_overlaps([it(2, DRAWER, 100, 200), it(2, SHELF, 250)], T)[0]
+    assert "עמודה 2" in msg and "שורה 1" in msg and "שורה 2" in msg
+
+
+def test_door_in_front_of_shelf_ok():
+    assert find_overlaps([it(1, DOOR, 18, 1000), it(1, SHELF, 500), it(1, ROD, 600)], T) == []
+
+
+def test_door_and_drawer_flagged():
+    assert len(find_overlaps([it(1, DOOR, 18, 1000), it(1, DRAWER, 100, 200)], T)) == 1
+
+
+def test_touching_not_flagged():
+    assert find_overlaps([it(1, DRAWER, 18, 200), it(1, DRAWER, 218, 200)], T) == []
+
+
+def test_different_columns_not_flagged():
+    assert find_overlaps([it(1, DRAWER, 100, 200), it(2, DRAWER, 100, 200)], T) == []
+
+
+def test_even_spacing_preserved():
+    old = [it(1, SHELF, round(z, 6)) for z in even_shelves(2000, T, 3)]
+    new = rescale_items(old, 2000, 1200, T, T)
+    assert [i["z"] for i in new] == pytest.approx(even_shelves(1200, T, 3), abs=0.1)
+
+
+def test_rod_proportional():
+    new = rescale_items([it(1, ROD, 1000)], 2000, 1000, 18, 18)
+    assert new[0]["z"] == pytest.approx(1000 * (1000 - 18) / (2000 - 18), abs=0.1)
+
+
+def test_floor_drawer_stays_on_floor():
+    new = rescale_items([it(1, DRAWER, 18, 200)], 2000, 2000, 18, 25)
+    assert new[0]["z"] == 25 and new[0]["height"] == 200
+
+
+def test_full_height_door_stretches():
+    new = rescale_items([it(1, DOOR, 18, 1964)], 2000, 1500, 18, 18)
+    assert new[0]["z"] == 18 and new[0]["height"] == pytest.approx(1500 - 18 - 18)
+
+
+def test_out_of_range_clamped():
+    new = rescale_items([it(1, SHELF, 5000)], 2000, 2000, 18, 18)
+    assert new[0]["z"] == 2000 - 18 - 18
+
+
+def test_rescale_does_not_mutate():
+    src = [{**it(1, ROD, 1000), "x": 1}]
+    out = rescale_items(src, 2000, 1000, 18, 18)
+    assert src[0]["z"] == 1000 and out[0]["x"] == 1 and out[0] is not src[0]
+
+
+APP = str(Path(__file__).parent / "app.py")
+
+
+def _at():
+    pytest.importorskip("streamlit")
+    from streamlit.testing.v1 import AppTest
+    return AppTest.from_file(APP, default_timeout=30)
+
+
+def test_app_loads_clean():
+    at = _at().run()
+    assert not at.exception and not at.error
+
+
+def test_app_height_change_no_error():
+    at = _at().run()
+    at.number_input[1].set_value(1200).run()
+    assert not at.exception and not at.error
+
+
+def test_app_overlap_warning():
+    import pandas as pd
+    at = _at()
+    at.session_state["items"] = pd.DataFrame(
+        [[1, SHELF, 500, None], [1, SHELF, 510, None]],
+        columns=["עמודה", "סוג", "גובה מהרצפה (מ\"מ)", "גובה רכיב (מ\"מ)"])
+    at.run()
+    assert not at.exception
+    assert any("התנגשות" in w.value for w in at.warning)
+
+
 def _first(panels, kind):
     return next(p for p in panels if p.kind == kind)
 
